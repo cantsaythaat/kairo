@@ -361,3 +361,20 @@ canvas {
   border-color: #ffe291;
   box-shadow: 0 0 24px rgba(255, 220, 128, 0.35);
 }
+
+.render-error {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(640px, 88vw);
+  padding: 10px 16px;
+  background: rgba(42, 10, 16, 0.88);
+  border: 1px solid rgba(255, 71, 87, 0.65);
+  color: #ffd7dc;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: center;
+  z-index: 20;
+}

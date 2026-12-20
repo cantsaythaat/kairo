@@ -47,8 +47,8 @@ export class ArenaScene {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private composer: EffectComposer;
-  private bloomPass: UnrealBloomPass;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
 
   private playerRig: FighterRig;
   private bossRig: FighterRig;
@@ -89,12 +89,11 @@ export class ArenaScene {
   constructor(container: HTMLElement, onFlashRequest?: () => void) {
     this.onFlashRequest = onFlashRequest ?? null;
 
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: 'high-performance',
-    });
+    this.renderer = ArenaScene.createRenderer();
+    const width = Math.max(1, container.clientWidth || window.innerWidth || 1280);
+    const height = Math.max(1, container.clientHeight || window.innerHeight || 720);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+    this.renderer.setSize(width, height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     container.appendChild(this.renderer.domElement);
@@ -103,20 +102,25 @@ export class ArenaScene {
     this.scene.background = new THREE.Color(0x050911);
     this.scene.fog = new THREE.FogExp2(0x050911, 0.036);
 
-    const aspect = (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(44, aspect, 0.1, 100);
+    this.camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 100);
     this.camera.position.set(3.2, 2.35, 5.25);
 
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight),
-      0.72,
-      0.42,
-      0.76,
-    );
-    this.composer.addPass(this.bloomPass);
-    this.composer.addPass(new OutputPass());
+    try {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(width, height),
+        0.72,
+        0.42,
+        0.76,
+      );
+      this.composer.addPass(this.bloomPass);
+      this.composer.addPass(new OutputPass());
+    } catch (err) {
+      console.warn('EffectComposer/UnrealBloomPass failed; falling back to direct render.', err);
+      this.composer = null;
+      this.bloomPass = null;
+    }
 
     this.buildLightsAndEnvironment();
     this.buildFallingLeaves();
@@ -273,26 +277,50 @@ export class ArenaScene {
     this.updateSparks(hitStop ? 0 : dt * (0.35 + 0.65 * timeScale));
     this.updateCamera(engine, dt, hitStop, timeScale);
 
-    this.composer.render();
+    if (this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   dispose(): void {
     this.unbind();
     window.removeEventListener('resize', this.handleResize);
-    this.composer.dispose();
+    this.composer?.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
 
+  private static createRenderer(): THREE.WebGLRenderer {
+    const attempts: THREE.WebGLRendererParameters[] = [
+      { antialias: true, powerPreference: 'high-performance' },
+      { antialias: true, powerPreference: 'default' },
+      { antialias: false, powerPreference: 'default', failIfMajorPerformanceCaveat: false },
+      { antialias: false, failIfMajorPerformanceCaveat: false },
+    ];
+    let lastError: unknown;
+    for (const opts of attempts) {
+      try {
+        return new THREE.WebGLRenderer(opts);
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw new Error(
+      `WebGLRenderer failed to initialize: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+    );
+  }
+
   private handleResize = (): void => {
     const parent = this.renderer.domElement.parentElement;
-    const w = parent?.clientWidth || window.innerWidth;
-    const h = Math.max(1, parent?.clientHeight || window.innerHeight);
+    const w = Math.max(1, parent?.clientWidth || window.innerWidth || 1280);
+    const h = Math.max(1, parent?.clientHeight || window.innerHeight || 720);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.composer.setSize(w, h);
-    this.bloomPass.resolution.set(w, h);
+    this.composer?.setSize(w, h);
+    this.bloomPass?.resolution.set(w, h);
   };
 
   private attackColor(type: AttackType): number {

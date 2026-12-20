@@ -24,6 +24,7 @@ export class HUD {
   private vignette!: HTMLElement;
 
   private debugPanel!: HTMLElement;
+  private renderErrorBanner!: HTMLElement;
   private debugVisible = false;
   private fpsSamples: number[] = [];
   private currentFps = 60;
@@ -64,6 +65,7 @@ export class HUD {
       </div>
 
       <pre class="debug-panel hidden" data-ref="debug"></pre>
+      <div class="render-error hidden" data-ref="renderError" role="alert"></div>
 
       <div class="overlay start-overlay" data-ref="start">
         <div class="jp-sub">黒風</div>
@@ -104,6 +106,7 @@ export class HUD {
     this.flashOverlay = q('flash');
     this.vignette = q('vignette');
     this.debugPanel = q('debug');
+    this.renderErrorBanner = q('renderError');
 
     q('startBtn').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -160,6 +163,11 @@ export class HUD {
     // Sharp 2-frame translucent flash/invert on Perfect Parry
     this.flashFrames = 2;
     this.flashOverlay.classList.add('active');
+  }
+
+  showRenderError(message: string): void {
+    this.renderErrorBanner.textContent = message;
+    this.renderErrorBanner.classList.remove('hidden');
   }
 
   toggleDebug(): void {

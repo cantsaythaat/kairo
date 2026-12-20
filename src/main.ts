@@ -29,8 +29,15 @@ const hud = new HUD(
 );
 hud.bind(engine);
 
-const arena = new ArenaScene(app, () => hud.triggerPerfectFlash());
-arena.bind(engine);
+let arena: ArenaScene | null = null;
+try {
+  arena = new ArenaScene(app, () => hud.triggerPerfectFlash());
+  arena.bind(engine);
+} catch (err) {
+  const detail = err instanceof Error ? err.message : String(err);
+  console.error('ArenaScene initialization failed:', err);
+  hud.showRenderError(`3D renderer unavailable (${detail}). Combat logic and controls remain active.`);
+}
 
 // Controls
 window.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -92,7 +99,7 @@ const frame = (now: number): void => {
     engine.step(clampedDt);
   }
 
-  arena.update(engine, clampedDt, engine.loop.inHitStop, engine.loop.timeScale);
+  arena?.update(engine, clampedDt, engine.loop.inHitStop, engine.loop.timeScale);
   hud.update(engine, clampedDt, engine.loop.timeScale);
 
   rafId = requestAnimationFrame(frame);
@@ -101,7 +108,7 @@ rafId = requestAnimationFrame(frame);
 
 window.addEventListener('beforeunload', () => {
   if (rafId !== null) cancelAnimationFrame(rafId);
-  arena.dispose();
+  arena?.dispose();
   hud.dispose();
   sound.dispose();
 });

@@ -51,12 +51,6 @@ window.addEventListener('mousedown', (e) => {
   }
 });
 
-window.addEventListener('mouseup', (e) => {
-  if (e.button === 2) {
-    engine.playerParryRelease();
-  }
-});
-
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyH') {
     if (!e.repeat) hud.toggleDebug();
@@ -80,12 +74,6 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
     e.preventDefault();
     engine.playerDodge();
-  }
-});
-
-window.addEventListener('keyup', (e) => {
-  if (e.code === 'KeyF') {
-    engine.playerParryRelease();
   }
 });
 

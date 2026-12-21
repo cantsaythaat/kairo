@@ -56,9 +56,9 @@ export class HUD {
           </div>
         </div>
         <div class="key-strip">
-          <span><b>LMB / J</b> Slash · Counter</span>
-          <span><b>RMB / F</b> Parry · Hold Block</span>
-          <span><b>SPACE</b> Dodge</span>
+          <span><b>RMB / F</b> Parry</span>
+          <span><b>SPACE</b> Dash</span>
+          <span><b>LMB / J</b> Counter</span>
           <span><b>R</b> Restart</span>
           <span><b>H</b> Debug</span>
         </div>
@@ -72,7 +72,7 @@ export class HUD {
         <h1>NIGHT DUEL</h1>
         <p class="tagline">Steel, breath, silence. Wait for the glint.</p>
         <div class="glint-legend">
-          <span><i class="dot dot-silver"></i>Silver — Block / Parry</span>
+          <span><i class="dot dot-silver"></i>Silver — Parry</span>
           <span><i class="dot dot-blue"></i>Blue — Parry Only</span>
           <span><i class="dot dot-red"></i>Red — Dodge Only</span>
           <span><i class="dot dot-amber"></i>Amber — Heavy / Feint</span>

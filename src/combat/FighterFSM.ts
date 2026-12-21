@@ -34,7 +34,6 @@ export class FighterFSM {
   private _postureRegenDelay = 0;
   private _activeAttack: ActiveAttackInstance | null = null;
   private _nextAttackId = 1;
-  private _holdingBlock = false;
   private _pendingCounter = false;
 
   constructor(side: FighterSide, maxHp: number, maxPosture: number, events: CombatEventBus) {
@@ -77,10 +76,6 @@ export class FighterFSM {
     return this._activeAttack;
   }
 
-  get holdingBlock(): boolean {
-    return this._holdingBlock;
-  }
-
   get isDefeated(): boolean {
     return this._hp <= 0;
   }
@@ -116,18 +111,9 @@ export class FighterFSM {
     this._posture = 0;
     this._postureRegenDelay = 0;
     this._activeAttack = null;
-    this._holdingBlock = false;
     this._pendingCounter = false;
     if (prev !== 'IDLE') {
       this.events.emit('state_change', { fighter: this.side, from: prev, to: 'IDLE' });
-    }
-  }
-
-  setHoldingBlock(holding: boolean): void {
-    this._holdingBlock = holding;
-    if (!holding && this._state === 'BLOCK') {
-      this.transition('IDLE', 0);
-      this.events.emit('block_end', { fighter: this.side });
     }
   }
 
@@ -137,27 +123,13 @@ export class FighterFSM {
 
   startParry(): boolean {
     if (this._parryCooldown > 0 || this.isDefeated) return false;
-    if (
-      this._state !== 'IDLE' &&
-      this._state !== 'BLOCK' &&
-      this._state !== 'COUNTER_WINDOW'
-    ) {
+    if (this._state !== 'IDLE' && this._state !== 'COUNTER_WINDOW') {
       return false;
     }
 
-    this._holdingBlock = true;
     this._pendingCounter = false;
     this.transition('PARRY_ACTIVE', COMBAT_CONFIG.parryWindow);
     this.events.emit('parry_start', { fighter: this.side, remainingCooldown: 0 });
-    return true;
-  }
-
-  enterBlock(): boolean {
-    if (this._parryCooldown > 0 || this.isDefeated) return false;
-    if (this._state !== 'IDLE' && this._state !== 'COUNTER_WINDOW') return false;
-    this._holdingBlock = true;
-    this.transition('BLOCK', 0);
-    this.events.emit('block_start', { fighter: this.side });
     return true;
   }
 
@@ -165,7 +137,6 @@ export class FighterFSM {
     if (this.isDefeated) return false;
     if (
       this._state !== 'IDLE' &&
-      this._state !== 'BLOCK' &&
       this._state !== 'RECOVERY' &&
       this._state !== 'COUNTER_WINDOW'
     ) {
@@ -186,7 +157,6 @@ export class FighterFSM {
     const isCounter = type === 'COUNTER';
     if (
       this._state !== 'IDLE' &&
-      this._state !== 'BLOCK' &&
       this._state !== 'COUNTER_WINDOW' &&
       !(isCounter && this._state === 'PARRY_ACTIVE')
     ) {
@@ -229,9 +199,6 @@ export class FighterFSM {
         fighter: this.side,
         duration: COMBAT_CONFIG.counterWindowDuration,
       });
-    } else if (this._holdingBlock) {
-      this.transition('BLOCK', 0);
-      this.events.emit('block_start', { fighter: this.side });
     } else {
       this.transition('IDLE', 0);
     }
@@ -246,7 +213,6 @@ export class FighterFSM {
   }
 
   triggerWhiff(baited: boolean): void {
-    this._holdingBlock = false;
     this._parryCooldown = COMBAT_CONFIG.parryCooldown;
     this.transition('PARRY_WHIFF', COMBAT_CONFIG.parryWhiffDuration);
     this.events.emit('parry_whiff', {
@@ -259,7 +225,6 @@ export class FighterFSM {
 
   enterStun(duration: number, reason: string): void {
     this._activeAttack = null;
-    this._holdingBlock = false;
     this._pendingCounter = false;
     this.transition('STUNNED', duration);
     this.events.emit('stun_start', { fighter: this.side, duration, reason });
@@ -313,7 +278,7 @@ export class FighterFSM {
       this._posture = Math.max(0, this._posture - COMBAT_CONFIG.postureRegenPerSec * dt);
     }
 
-    if (this._state === 'IDLE' || this._state === 'BLOCK') {
+    if (this._state === 'IDLE') {
       return result;
     }
 

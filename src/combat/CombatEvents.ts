@@ -9,7 +9,6 @@ export type FighterState =
   | 'RECOVERY'
   | 'PARRY_ACTIVE'
   | 'PARRY_WHIFF'
-  | 'BLOCK'
   | 'DODGE'
   | 'STUNNED'
   | 'COUNTER_WINDOW'

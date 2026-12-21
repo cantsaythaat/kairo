@@ -3,23 +3,9 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { COMBAT_CONFIG, type AttackType } from '../combat/CombatConfig';
+import type { AttackType } from '../combat/CombatConfig';
 import type { CombatEngine } from '../combat/CombatEngine';
-
-interface FighterRig {
-  root: THREE.Group;
-  body: THREE.Group;
-  swordPivot: THREE.Group;
-  bladeMat: THREE.MeshStandardMaterial;
-  auraRing: THREE.Mesh;
-  auraMat: THREE.MeshBasicMaterial;
-  cape: THREE.Mesh;
-  bladeBase: THREE.Object3D;
-  bladeTip: THREE.Object3D;
-  glintGroup?: THREE.Group;
-  glintLight?: THREE.PointLight;
-  glintMats?: THREE.MeshBasicMaterial[];
-}
+import { FighterRig } from './FighterRig';
 
 interface RibbonTrail {
   mesh: THREE.Mesh;
@@ -41,7 +27,7 @@ interface SparkParticle {
 
 const TRAIL_SEGMENTS = 14;
 const LEAF_COUNT = 220;
-const SPARK_COUNT = 48;
+const SPARK_COUNT = 64;
 
 export class ArenaScene {
   private renderer: THREE.WebGLRenderer;
@@ -73,12 +59,14 @@ export class ArenaScene {
   private dummy = new THREE.Object3D();
   private tmpBase = new THREE.Vector3();
   private tmpTip = new THREE.Vector3();
+  private tmpGuard = new THREE.Vector3();
   private tmpColor = new THREE.Color();
 
   private shakeIntensity = 0;
   private zoomBoost = 0;
   private dodgeDir = 1;
   private visualTime = 0;
+  private cooldownSparkTimer = 0;
   private glintType: AttackType = 'NORMAL';
   private unsubscribers: Array<() => void> = [];
   private onFlashRequest: (() => void) | null = null;
@@ -103,16 +91,16 @@ export class ArenaScene {
     this.scene.fog = new THREE.FogExp2(0x050911, 0.036);
 
     this.camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 100);
-    this.camera.position.set(3.2, 2.35, 5.25);
+    this.camera.position.set(3.15, 2.18, 5.25);
 
     try {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(width, height),
-        0.72,
-        0.42,
-        0.76,
+        0.46,
+        0.34,
+        0.92,
       );
       this.composer.addPass(this.bloomPass);
       this.composer.addPass(new OutputPass());
@@ -125,11 +113,11 @@ export class ArenaScene {
     this.buildLightsAndEnvironment();
     this.buildFallingLeaves();
 
-    this.playerRig = this.createFighterRig('player');
+    this.playerRig = new FighterRig('player');
     this.playerRig.root.position.set(0, 0, 1.85);
     this.scene.add(this.playerRig.root);
 
-    this.bossRig = this.createFighterRig('boss');
+    this.bossRig = new FighterRig('boss');
     this.bossRig.root.position.set(0, 0, -1.85);
     this.bossRig.root.rotation.y = Math.PI;
     this.scene.add(this.bossRig.root);
@@ -209,6 +197,11 @@ export class ArenaScene {
       events.on('parry_whiff', () => {
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.1);
       }),
+      events.on('parry_cooldown_end', (ev) => {
+        if (ev.fighter === 'player') {
+          this.playerRig.triggerReadyGlint();
+        }
+      }),
       events.on('dodge_start', () => {
         this.dodgeDir = -this.dodgeDir;
       }),
@@ -240,8 +233,20 @@ export class ArenaScene {
     const animDt = hitStop ? 0 : dt * timeScale;
     this.visualTime += dt * (hitStop ? 0.08 : timeScale * 0.6 + 0.4);
 
-    this.updateFighterPose(this.playerRig, engine.player, true, animDt);
-    this.updateFighterPose(this.bossRig, engine.boss, false, animDt);
+    this.playerRig.update(engine.player, true, this.dodgeDir, this.visualTime, animDt);
+    this.bossRig.update(engine.boss, false, this.dodgeDir, this.visualTime, animDt);
+
+    // Diegetic parry cooldown feedback: sparse dull red sparks falling from player's blade guard
+    if (!hitStop && (engine.player.state === 'PARRY_WHIFF' || engine.player.parryCooldown > 0)) {
+      this.cooldownSparkTimer -= dt;
+      if (this.cooldownSparkTimer <= 0) {
+        this.cooldownSparkTimer = 0.13 + Math.random() * 0.09;
+        this.playerRig.getGuardWorldPosition(this.tmpGuard);
+        this.spawnCooldownEmber(this.tmpGuard);
+      }
+    } else {
+      this.cooldownSparkTimer = 0;
+    }
 
     // Update trails after matrices update
     this.playerRig.root.updateMatrixWorld(true);
@@ -425,12 +430,12 @@ export class ArenaScene {
     fill.position.set(5, 4, 8);
     this.scene.add(fill);
 
-    // Moon disc aligned behind Torii gate along camera->boss sightline (subtle glow, crisp gate silhouette)
+    // Moon positioned cleanly in upper-left sky, clear of top edge, boss HP bar, and center glints
     const moon = new THREE.Mesh(
-      new THREE.CircleGeometry(3.4, 48),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.68, 0.78, 0.96), fog: false }),
+      new THREE.CircleGeometry(2.3, 48),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.46, 0.56, 0.74), fog: false }),
     );
-    moon.position.set(-10.8, 5.4, -24);
+    moon.position.set(-28.0, 6.2, -25.0);
     moon.lookAt(this.camera.position);
     this.scene.add(moon);
 
@@ -480,7 +485,7 @@ export class ArenaScene {
     const stoneMat = new THREE.MeshStandardMaterial({ color: 0x202630, roughness: 0.9 });
     const emberMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.85, 0.25) });
     for (const [lx, lz] of [
-      [-6.8, -5.8],
+      [-8.6, -5.6],
       [1.8, -7.8],
     ]) {
       const lantern = new THREE.Group();
@@ -558,205 +563,6 @@ export class ArenaScene {
     this.scene.add(this.leavesMesh);
   }
 
-  private createFighterRig(side: 'player' | 'boss'): FighterRig {
-    const isBoss = side === 'boss';
-    const root = new THREE.Group();
-    const body = new THREE.Group();
-    root.add(body);
-
-    const robeColor = isBoss ? 0x160c10 : 0x0e1626;
-    const hatColor = isBoss ? 0x1a0e10 : 0x262d3a;
-    const accentColor = isBoss ? 0x8a1e28 : 0x4b7ea8;
-
-    const robeMat = new THREE.MeshStandardMaterial({ color: robeColor, roughness: 0.72, metalness: 0.15 });
-    const hatMat = new THREE.MeshStandardMaterial({ color: hatColor, roughness: 0.58, metalness: 0.25 });
-    const accentMat = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.6 });
-
-    // Lower robe/hakama
-    const hakama = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.44, 0.92, 10), robeMat);
-    hakama.position.y = 0.46;
-    body.add(hakama);
-
-    // Torso
-    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.62, 10), robeMat);
-    torso.position.y = 1.18;
-    body.add(torso);
-
-    // Shoulder sash / trim + samurai sode shoulder plates
-    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.12, 10), accentMat);
-    belt.position.y = 0.92;
-    body.add(belt);
-
-    const shoulders = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.12, 0.36), hatMat);
-    shoulders.position.set(0, 1.44, 0);
-    body.add(shoulders);
-
-    for (const s of [-1, 1]) {
-      const sode = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.34, 0.34), accentMat);
-      sode.position.set(s * 0.36, 1.32, 0.02);
-      sode.rotation.z = s * 0.26;
-      body.add(sode);
-    }
-
-    // Cape / haori cloak trailing cleanly behind
-    const cape = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.62, 1.02, 1, 2),
-      new THREE.MeshStandardMaterial({
-        color: isBoss ? 0x3b0d14 : 0x121f36,
-        side: THREE.DoubleSide,
-        roughness: 0.85,
-      }),
-    );
-    cape.position.set(0, 0.96, 0.34);
-    cape.rotation.x = 0.22;
-    body.add(cape);
-
-    // Head + conical kasa hat
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.15, 12, 10),
-      new THREE.MeshStandardMaterial({ color: 0x0b0d12, roughness: 0.9 }),
-    );
-    head.position.y = 1.62;
-    body.add(head);
-
-    const kasa = new THREE.Mesh(
-      new THREE.ConeGeometry(isBoss ? 0.56 : 0.49, 0.22, 18),
-      hatMat,
-    );
-    kasa.position.y = 1.76;
-    body.add(kasa);
-
-    // Boss twin crest on kasa for silhouette distinction
-    if (isBoss) {
-      const crestMat = new THREE.MeshStandardMaterial({
-        color: 0xc29548,
-        metalness: 0.7,
-        roughness: 0.25,
-      });
-      for (const s of [-1, 1]) {
-        const horn = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.28, 0.05), crestMat);
-        horn.position.set(s * 0.13, 1.88, -0.14);
-        horn.rotation.z = -s * 0.55;
-        body.add(horn);
-      }
-    }
-
-    // Sword arm pivot + katana
-    const swordPivot = new THREE.Group();
-    swordPivot.position.set(0.32, 1.24, -0.08);
-    body.add(swordPivot);
-
-    const hilt = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.025, 0.028, 0.34, 8),
-      new THREE.MeshStandardMaterial({ color: isBoss ? 0x3b0f14 : 0x1e2530, roughness: 0.7 }),
-    );
-    hilt.rotation.x = Math.PI / 2;
-    hilt.position.z = 0.06;
-    swordPivot.add(hilt);
-
-    const tsuba = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.075, 0.075, 0.02, 12),
-      new THREE.MeshStandardMaterial({ color: 0xbda268, metalness: 0.85, roughness: 0.2 }),
-    );
-    tsuba.rotation.x = Math.PI / 2;
-    tsuba.position.z = -0.1;
-    swordPivot.add(tsuba);
-
-    const bladeLen = isBoss ? 1.55 : 1.3;
-    const bladeMat = new THREE.MeshStandardMaterial({
-      color: 0xdce6f2,
-      emissive: new THREE.Color(isBoss ? 0x222838 : 0x2f5e88),
-      emissiveIntensity: 0.6,
-      metalness: 0.9,
-      roughness: 0.16,
-    });
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.055, bladeLen), bladeMat);
-    blade.position.set(0, 0.01, -0.1 - bladeLen / 2);
-    swordPivot.add(blade);
-
-    const bladeBase = new THREE.Object3D();
-    bladeBase.position.set(0, 0, -0.18);
-    const bladeTip = new THREE.Object3D();
-    bladeTip.position.set(0, 0.01, -0.1 - bladeLen);
-    swordPivot.add(bladeBase, bladeTip);
-
-    // Foot ring aura (shows parry cooldown red ring on player, subtle stance ring on boss)
-    const auraMat = new THREE.MeshBasicMaterial({
-      color: isBoss ? 0x6b1d26 : 0x66b7ff,
-      transparent: true,
-      opacity: isBoss ? 0.16 : 0.22,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const auraRing = new THREE.Mesh(new THREE.RingGeometry(0.56, 0.68, 36), auraMat);
-    auraRing.rotation.x = -Math.PI / 2;
-    auraRing.position.y = 0.03;
-    root.add(auraRing);
-
-    const rig: FighterRig = {
-      root,
-      body,
-      swordPivot,
-      bladeMat,
-      auraRing,
-      auraMat,
-      cape,
-      bladeBase,
-      bladeTip,
-    };
-
-    if (isBoss) {
-      root.scale.setScalar(1.1);
-      // Cross-flare glint telegraph mounted near boss blade tip
-      const glintGroup = new THREE.Group();
-      glintGroup.position.set(0, 0.02, -0.1 - bladeLen * 0.65);
-      const glintMats: THREE.MeshBasicMaterial[] = [];
-      for (const [rotZ, halfLen, halfW] of [
-        [0, 0.68, 0.032],
-        [Math.PI / 2, 0.68, 0.032],
-        [Math.PI / 4, 0.34, 0.018],
-        [-Math.PI / 4, 0.34, 0.018],
-      ]) {
-        const star = new THREE.Shape();
-        star.moveTo(-halfLen, 0);
-        star.lineTo(0, halfW);
-        star.lineTo(halfLen, 0);
-        star.lineTo(0, -halfW);
-        star.closePath();
-        const m = new THREE.MeshBasicMaterial({
-          color: 0xffffff,
-          transparent: true,
-          opacity: 0,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        glintMats.push(m);
-        const ray = new THREE.Mesh(new THREE.ShapeGeometry(star), m);
-        ray.rotation.z = rotZ;
-        glintGroup.add(ray);
-      }
-      const coreMat = new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      glintMats.push(coreMat);
-      glintGroup.add(new THREE.Mesh(new THREE.CircleGeometry(0.14, 16), coreMat));
-
-      const glintLight = new THREE.PointLight(0xffffff, 0, 7, 1.5);
-      glintGroup.add(glintLight);
-      swordPivot.add(glintGroup);
-      rig.glintGroup = glintGroup;
-      rig.glintLight = glintLight;
-      rig.glintMats = glintMats;
-    }
-
-    return rig;
-  }
-
   private createRibbonTrail(defaultHex: number): RibbonTrail {
     const vertCount = TRAIL_SEGMENTS * 2;
     const positions = new Float32Array(vertCount * 3);
@@ -776,7 +582,7 @@ export class ArenaScene {
       vertexColors: true,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.48,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -828,7 +634,7 @@ export class ArenaScene {
       trail.positions[bi + 4] = trail.tips[i].y;
       trail.positions[bi + 5] = trail.tips[i].z;
 
-      const cBase = fade * 0.2;
+      const cBase = fade * 0.04;
       trail.colors[bi] = cBase;
       trail.colors[bi + 1] = cBase;
       trail.colors[bi + 2] = cBase;
@@ -882,6 +688,29 @@ export class ArenaScene {
     }
   }
 
+  private spawnCooldownEmber(origin: THREE.Vector3): void {
+    for (const s of this.sparks) {
+      if (s.life > 0) continue;
+      s.mesh.visible = true;
+      s.mesh.position.set(
+        origin.x + (Math.random() - 0.5) * 0.14,
+        origin.y + (Math.random() - 0.5) * 0.12,
+        origin.z + (Math.random() - 0.5) * 0.14,
+      );
+      s.vel.set(
+        (Math.random() - 0.5) * 1.1,
+        0.4 + Math.random() * 0.9,
+        (Math.random() - 0.5) * 1.1,
+      );
+      s.maxLife = 0.28 + Math.random() * 0.22;
+      s.life = s.maxLife;
+      const mat = s.mesh.material as THREE.MeshBasicMaterial;
+      mat.color.setHex(0xb8242e).multiplyScalar(0.85);
+      mat.opacity = 0.72;
+      break;
+    }
+  }
+
   private updateSparks(dt: number): void {
     for (const s of this.sparks) {
       if (s.life <= 0) continue;
@@ -924,179 +753,6 @@ export class ArenaScene {
     }
   }
 
-  private updateFighterPose(
-    rig: FighterRig,
-    fighter: CombatEngine['player'],
-    isPlayer: boolean,
-    dt: number,
-  ): void {
-    const lerp = 1 - Math.exp(-16 * Math.max(dt, 0.008));
-    const p = fighter.stateProgress;
-    const breath = Math.sin(this.visualTime * (isPlayer ? 2.1 : 1.7)) * 0.025;
-
-    let targetX = 0;
-    let targetZ = isPlayer ? 1.85 : -1.85;
-    let bodyTiltX = 0;
-    let bodyTiltZ = 0;
-    let bodyYaw = 0;
-    let sx = 0.22;
-    let sy = -0.35;
-    let sz = -0.2;
-
-    switch (fighter.state) {
-      case 'IDLE':
-        bodyTiltX = 0.06;
-        sx = 0.26 + breath;
-        sy = -0.45;
-        sz = -0.35;
-        break;
-      case 'WINDUP': {
-        const heavy = fighter.activeAttack?.spec.type === 'HEAVY';
-        const red = fighter.activeAttack?.spec.type === 'RED';
-        targetZ += isPlayer ? -0.18 * p : 0.22 * p;
-        bodyTiltX = heavy ? -0.28 * p : -0.14 * p;
-        bodyYaw = heavy ? -0.85 * p : red ? 0.72 * p : -0.58 * p;
-        sx = heavy ? 1.35 * p + 0.3 : 0.8 * p;
-        sy = heavy ? -1.4 : -1.25;
-        sz = heavy ? -0.9 : -0.4;
-        break;
-      }
-      case 'ACTIVE': {
-        targetZ += isPlayer ? -0.68 : 0.78;
-        bodyTiltX = 0.28;
-        bodyYaw = 0.65;
-        sx = -0.45;
-        sy = 1.15;
-        sz = 0.45;
-        break;
-      }
-      case 'RECOVERY':
-        targetZ += isPlayer ? -0.24 * (1 - p) : 0.28 * (1 - p);
-        bodyTiltX = 0.14 * (1 - p);
-        bodyYaw = 0.38 * (1 - p);
-        sx = -0.2;
-        sy = 0.65;
-        sz = 0.25;
-        break;
-      case 'PARRY_ACTIVE':
-        bodyTiltX = -0.06;
-        bodyYaw = 0.24;
-        sx = 0.65;
-        sy = 0.65;
-        sz = -0.95;
-        break;
-      case 'BLOCK':
-        bodyTiltX = -0.1;
-        bodyYaw = 0.2;
-        sx = 0.5;
-        sy = 0.52;
-        sz = -0.78;
-        break;
-      case 'COUNTER_WINDOW':
-        targetZ += isPlayer ? -0.2 : 0;
-        bodyTiltX = 0.12;
-        bodyYaw = -0.35;
-        sx = 0.42;
-        sy = -0.78;
-        sz = -0.35;
-        break;
-      case 'PARRY_WHIFF':
-        bodyTiltX = 0.24;
-        bodyYaw = 0.55;
-        sx = -0.75;
-        sy = 1.25;
-        sz = 0.3;
-        break;
-      case 'DODGE': {
-        const arc = Math.sin(p * Math.PI);
-        targetX += this.dodgeDir * 1.45 * arc;
-        targetZ += isPlayer ? 0.35 * arc : 0;
-        bodyTiltZ = -this.dodgeDir * 0.42 * arc;
-        bodyTiltX = 0.28 * arc;
-        sx = -0.35;
-        sy = -0.8;
-        sz = -0.45;
-        break;
-      }
-      case 'FEINT_CANCEL':
-        targetZ += isPlayer ? 0 : 0.25;
-        bodyTiltX = -0.18;
-        bodyYaw = 0.35;
-        sx = 0.1;
-        sy = -0.25;
-        sz = -0.25;
-        break;
-      case 'STUNNED':
-        targetZ += isPlayer ? 0.38 : -0.45;
-        bodyTiltX = -0.32 + Math.sin(this.visualTime * 18) * 0.04;
-        bodyTiltZ = Math.sin(this.visualTime * 14) * 0.08;
-        sx = -0.6;
-        sy = 1.1;
-        sz = 0.6;
-        break;
-    }
-
-    rig.root.position.x = THREE.MathUtils.lerp(rig.root.position.x, targetX, lerp);
-    rig.root.position.z = THREE.MathUtils.lerp(rig.root.position.z, targetZ, lerp);
-    rig.body.position.y = breath * 0.6;
-    rig.body.rotation.x = THREE.MathUtils.lerp(rig.body.rotation.x, bodyTiltX, lerp);
-    rig.body.rotation.y = THREE.MathUtils.lerp(rig.body.rotation.y, bodyYaw, lerp);
-    rig.body.rotation.z = THREE.MathUtils.lerp(rig.body.rotation.z, bodyTiltZ, lerp);
-
-    rig.swordPivot.rotation.x = THREE.MathUtils.lerp(rig.swordPivot.rotation.x, sx, lerp);
-    rig.swordPivot.rotation.y = THREE.MathUtils.lerp(rig.swordPivot.rotation.y, sy, lerp);
-    rig.swordPivot.rotation.z = THREE.MathUtils.lerp(rig.swordPivot.rotation.z, sz, lerp);
-
-    // Cape flutter
-    rig.cape.rotation.x = 0.22 + Math.abs(Math.sin(this.visualTime * 2.8)) * 0.16 + (fighter.state === 'DODGE' ? 0.45 : 0);
-
-    // Visual cooldown & state glow on blade + foot ring
-    if (isPlayer) {
-      if (fighter.state === 'PARRY_WHIFF' || fighter.parryCooldown > 0) {
-        const ratio = fighter.parryCooldown / COMBAT_CONFIG.parryCooldown;
-        rig.bladeMat.emissive.setHex(0x8a111a);
-        rig.bladeMat.emissiveIntensity = 0.25 + ratio * 0.65;
-        rig.auraMat.color.setHex(0xff2a3a);
-        rig.auraMat.opacity = 0.25 + ratio * 0.55;
-        rig.auraRing.scale.setScalar(0.85 + ratio * 0.28);
-      } else if (fighter.state === 'PARRY_ACTIVE') {
-        rig.bladeMat.emissive.setHex(0xe8f7ff);
-        rig.bladeMat.emissiveIntensity = 2.6;
-        rig.auraMat.color.setHex(0xd4f1ff);
-        rig.auraMat.opacity = 0.85;
-        rig.auraRing.scale.setScalar(1.18);
-      } else if (fighter.state === 'COUNTER_WINDOW') {
-        rig.bladeMat.emissive.setHex(0xffdf82);
-        rig.bladeMat.emissiveIntensity = 2.3;
-        rig.auraMat.color.setHex(0xffdf82);
-        rig.auraMat.opacity = 0.65 + Math.sin(this.visualTime * 20) * 0.2;
-        rig.auraRing.scale.setScalar(1.12);
-      } else {
-        rig.bladeMat.emissive.setHex(0x3a70a8);
-        rig.bladeMat.emissiveIntensity = 0.72;
-        rig.auraMat.color.setHex(0x66b7ff);
-        rig.auraMat.opacity = 0.18;
-        rig.auraRing.scale.setScalar(1.0);
-      }
-    } else if (fighter.state === 'STUNNED') {
-      rig.bladeMat.emissive.setHex(0xffb444);
-      rig.bladeMat.emissiveIntensity = 0.4;
-      rig.auraMat.color.setHex(0xffc966);
-      rig.auraMat.opacity = 0.6 + Math.sin(this.visualTime * 18) * 0.22;
-    } else if (fighter.state === 'WINDUP' && fighter.activeAttack) {
-      const c = this.attackColor(fighter.activeAttack.spec.type);
-      rig.bladeMat.emissive.setHex(c);
-      rig.bladeMat.emissiveIntensity = 1.6 + fighter.stateProgress * 1.4;
-      rig.auraMat.color.setHex(c);
-      rig.auraMat.opacity = 0.35 + fighter.stateProgress * 0.4;
-    } else {
-      rig.bladeMat.emissive.setHex(0x36222c);
-      rig.bladeMat.emissiveIntensity = 0.45;
-      rig.auraMat.color.setHex(0x7a1c28);
-      rig.auraMat.opacity = 0.16;
-    }
-  }
-
   private updateBossGlint(engine: CombatEngine): void {
     const group = this.bossRig.glintGroup;
     const mats = this.bossRig.glintMats;
@@ -1111,13 +767,13 @@ export class ArenaScene {
       const scale = (0.55 + Math.sin(p * Math.PI) * 1.15) * (type === 'HEAVY' ? 1.35 : 1) * pulse;
       group.lookAt(this.camera.position);
       group.scale.setScalar(scale);
-      const boost = type === 'NORMAL' ? 1.7 : 2.5;
+      const boost = type === 'NORMAL' ? 2.6 : 3.4;
       for (const m of mats) {
         m.color.setHex(hex).multiplyScalar(boost);
         m.opacity = Math.min(1, 0.35 + Math.sin(p * Math.PI) * 0.85);
       }
       light.color.setHex(hex);
-      light.intensity = (type === 'NORMAL' ? 4 : 9) * Math.sin(p * Math.PI);
+      light.intensity = (type === 'NORMAL' ? 4.5 : 9) * Math.sin(p * Math.PI);
     } else {
       for (const m of mats) m.opacity = 0;
       light.intensity = 0;
@@ -1173,8 +829,8 @@ export class ArenaScene {
     const px = this.playerRig.root.position.x * 0.25;
     const sway = Math.sin(this.visualTime * 0.45) * 0.14;
     const targetPosX = 3.15 + px - zoom * 0.95 + sway;
-    const targetPosY = 2.32 - zoom * 0.34;
-    const targetPosZ = 5.35 - zoom * 1.45;
+    const targetPosY = 2.18 - zoom * 0.3;
+    const targetPosZ = 5.25 - zoom * 1.4;
 
     const camLerp = 1 - Math.exp(-8 * dt);
     this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, targetPosX, camLerp);
@@ -1184,9 +840,9 @@ export class ArenaScene {
     const sx = (Math.random() - 0.5) * this.shakeIntensity;
     const sy = (Math.random() - 0.5) * this.shakeIntensity;
     this.camera.lookAt(
-      -0.15 + this.playerRig.root.position.x * 0.15 + sx,
-      1.32 - zoom * 0.06 + sy,
-      -0.45 - engine.boss.stateProgress * 0.08,
+      -0.2 + this.playerRig.root.position.x * 0.15 + sx,
+      1.18 - zoom * 0.06 + sy,
+      -0.4 - engine.boss.stateProgress * 0.08,
     );
   }
 }

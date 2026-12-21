@@ -87,16 +87,15 @@ describe('Combat core (Tsushima x Deadlock)', () => {
     expect(engine.player.state).toBe('PARRY_ACTIVE');
   });
 
-  it('breaks block on BLUE glint attack but allows parry cleanly', () => {
-    // Part A: block fails
-    const engineHold = new CombatEngine({ autoAI: false });
-    const startHp = engineHold.player.hp;
-    engineHold.player.enterBlock();
-    engineHold.forceBossAttack('BLUE');
-    advance(engineHold, COMBAT_CONFIG.attacks.BLUE.windup + 0.02);
+  it('catches BLUE glint attack cleanly with parry and punishes unparried hits with stun', () => {
+    // Part A: unparried BLUE deals damage and stuns
+    const engineHit = new CombatEngine({ autoAI: false });
+    const startHp = engineHit.player.hp;
+    engineHit.forceBossAttack('BLUE');
+    advance(engineHit, COMBAT_CONFIG.attacks.BLUE.windup + 0.02);
 
-    expect(engineHold.player.hp).toBeLessThan(startHp);
-    expect(engineHold.player.state).toBe('STUNNED');
+    expect(engineHit.player.hp).toBeLessThan(startHp);
+    expect(engineHit.player.state).toBe('STUNNED');
 
     // Part B: parry succeeds
     const engineParry = new CombatEngine({ autoAI: false });
@@ -110,16 +109,59 @@ describe('Combat core (Tsushima x Deadlock)', () => {
     expect(engineParry.player.state).toBe('COUNTER_WINDOW');
   });
 
-  it('makes RED glint unparriable and unblockable, but completely dodgeable within 220ms i-frames', () => {
-    // Block fails
-    const blockEngine = new CombatEngine({ autoAI: false });
-    const hp0 = blockEngine.player.hp;
-    blockEngine.player.enterBlock();
-    blockEngine.forceBossAttack('RED');
-    advance(blockEngine, COMBAT_CONFIG.attacks.RED.windup + 0.02);
-    expect(blockEngine.player.hp).toBeLessThan(hp0);
+  it('never enters BLOCK when holding parry across whiff or after a successful parry', () => {
+    // Case 1: hold parry with no hit -> PARRY_WHIFF -> IDLE (never BLOCK)
+    const whiffEngine = new CombatEngine({ autoAI: false });
+    expect(whiffEngine.playerParryPress()).toBe(true);
+    advance(whiffEngine, COMBAT_CONFIG.parryWindow + 0.01);
+    expect(whiffEngine.player.state).toBe('PARRY_WHIFF');
+    advance(whiffEngine, COMBAT_CONFIG.parryWhiffDuration + 0.02);
+    expect(whiffEngine.player.state).toBe('IDLE');
+    advance(whiffEngine, COMBAT_CONFIG.parryCooldown + 0.1);
+    expect(whiffEngine.player.state).toBe('IDLE');
 
-    // Parry fails
+    // Case 2: normal (non-perfect) parry without releasing -> IDLE (never BLOCK)
+    const parryEngine = new CombatEngine({ autoAI: false });
+    parryEngine.forceBossAttack('NORMAL');
+    advance(parryEngine, COMBAT_CONFIG.attacks.NORMAL.windup - 0.15);
+    expect(parryEngine.playerParryPress()).toBe(true);
+    advance(parryEngine, 0.16);
+    expect(parryEngine.player.state).toBe('IDLE');
+  });
+
+  it('ignores Counter in neutral IDLE, but triggers COUNTER damage in COUNTER_WINDOW and vs STUNNED boss', () => {
+    // Neutral IDLE: ignored
+    const neutralEngine = new CombatEngine({ autoAI: false });
+    const bossHp0 = neutralEngine.boss.hp;
+    expect(neutralEngine.playerAttack()).toBe(false);
+    expect(neutralEngine.player.state).toBe('IDLE');
+    advance(neutralEngine, 0.3);
+    expect(neutralEngine.boss.hp).toBe(bossHp0);
+
+    // Inside COUNTER_WINDOW after Perfect Parry: deals COUNTER damage
+    const counterEngine = new CombatEngine({ autoAI: false });
+    counterEngine.forceBossAttack('NORMAL');
+    advance(counterEngine, COMBAT_CONFIG.attacks.NORMAL.windup - 0.04);
+    expect(counterEngine.playerParryPress()).toBe(true);
+    advance(counterEngine, 0.04); // exact contact -> hitStop + COUNTER_WINDOW
+    expect(counterEngine.player.state).toBe('COUNTER_WINDOW');
+    advance(counterEngine, 0.12); // clear hitStop
+    expect(counterEngine.playerAttack()).toBe(true);
+    advance(counterEngine, 0.3);
+    expect(counterEngine.boss.hp).toBe(bossHp0 - COMBAT_CONFIG.attacks.COUNTER.damage);
+
+    // Against STUNNED boss even when player is IDLE: deals COUNTER damage
+    const stunEngine = new CombatEngine({ autoAI: false });
+    stunEngine.boss.enterStun(1.2, 'HEAVY_PARRIED');
+    expect(stunEngine.player.state).toBe('IDLE');
+    expect(stunEngine.playerAttack()).toBe(true);
+    advance(stunEngine, 0.25);
+    expect(stunEngine.boss.hp).toBe(bossHp0 - COMBAT_CONFIG.attacks.COUNTER.damage);
+  });
+
+  it('makes RED glint unparriable and completely dodgeable within 220ms i-frames', () => {
+    // Unparriable: hit lands
+    const hp0 = new CombatEngine({ autoAI: false }).player.hp;
     const parryEngine = new CombatEngine({ autoAI: false });
     parryEngine.forceBossAttack('RED');
     advance(parryEngine, COMBAT_CONFIG.attacks.RED.windup - 0.05);

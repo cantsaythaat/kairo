@@ -40,7 +40,6 @@ export class CombatEngine {
   private lastFeintTime = -10;
   private lastPlayerHitTime = -10;
   private lastFeedback = '';
-  private parryHeld = false;
   private gameOver = false;
 
   constructor(options: CombatEngineOptions = {}) {
@@ -80,7 +79,6 @@ export class CombatEngine {
 
   playerParryPress(): boolean {
     if (this.gameOver) return false;
-    this.parryHeld = true;
 
     // Detect late parry press right after taking a hit
     const sinceHit = this.simTime - this.lastPlayerHitTime;
@@ -107,17 +105,13 @@ export class CombatEngine {
     return true;
   }
 
-  playerParryRelease(): void {
-    this.parryHeld = false;
-    this.player.setHoldingBlock(false);
-  }
-
   playerAttack(): boolean {
     if (this.gameOver) return false;
-    const isCounter =
-      this.player.consumePendingCounter() || this.boss.state === 'STUNNED';
-    const type: AttackType = isCounter ? 'COUNTER' : 'QUICK';
-    return this.player.startAttack(type) !== null;
+    const canCounter =
+      this.player.state === 'COUNTER_WINDOW' || this.boss.state === 'STUNNED';
+    if (!canCounter) return false;
+    this.player.consumePendingCounter();
+    return this.player.startAttack('COUNTER') !== null;
   }
 
   playerDodge(): boolean {
@@ -141,7 +135,6 @@ export class CombatEngine {
     this.lastFeintTime = -10;
     this.lastPlayerHitTime = -10;
     this.lastFeedback = '';
-    this.parryHeld = false;
     this.gameOver = false;
     this.events.emit('duel_reset', {});
   }
@@ -170,11 +163,6 @@ export class CombatEngine {
   private stepSimulation(dt: number): void {
     if (dt <= 0 || this.gameOver) return;
     this.simTime += dt;
-
-    // Allow holding parry button to enter block only once idle & off cooldown
-    if (this.parryHeld && this.player.state === 'IDLE' && this.player.parryCooldown === 0) {
-      this.player.enterBlock();
-    }
 
     const recentlyFeinted = this.simTime - this.lastFeintTime <= 0.65;
     const playerResult = this.player.update(dt, recentlyFeinted);
@@ -251,7 +239,7 @@ export class CombatEngine {
 
     // 2. RED glint is neither parriable nor blockable
     if (!spec.parriable) {
-      if (this.player.state === 'PARRY_ACTIVE' || this.player.state === 'BLOCK') {
+      if (this.player.state === 'PARRY_ACTIVE') {
         this.events.emit('parry_result', {
           defender: 'player',
           attacker: 'boss',
@@ -314,48 +302,8 @@ export class CombatEngine {
       return;
     }
 
-    // 4. Holding block
-    if (this.player.state === 'BLOCK') {
-      if (!spec.blockable) {
-        this.events.emit('parry_result', {
-          defender: 'player',
-          attacker: 'boss',
-          attackType: spec.type,
-          outcome: 'GUARD_BREAK',
-          deltaMs: 0,
-          label: 'GUARD BROKEN!',
-        });
-        this.inflictHitOnPlayer(spec.type, spec.damage, spec.postureDamage, true);
-        return;
-      }
-
-      const broken = this.player.applyPostureDamage(spec.postureDamage);
-      this.events.emit('parry_result', {
-        defender: 'player',
-        attacker: 'boss',
-        attackType: spec.type,
-        outcome: broken ? 'GUARD_BREAK' : 'BLOCK',
-        deltaMs: 0,
-        label: broken ? 'POSTURE BROKEN!' : 'BLOCKED',
-      });
-      this.events.emit('hit_landed', {
-        attacker: 'boss',
-        defender: 'player',
-        attackType: spec.type,
-        damage: 0,
-        postureDamage: spec.postureDamage,
-        isCounter: false,
-        blocked: true,
-        guardBreak: broken,
-      });
-      if (broken) {
-        this.player.enterStun(COMBAT_CONFIG.guardBreakStunDuration, 'GUARD_BREAK');
-      }
-      return;
-    }
-
-    // 5. Clean hit
-    this.inflictHitOnPlayer(spec.type, spec.damage, spec.postureDamage, false);
+    // 4. Clean hit (no holding block mechanic)
+    this.inflictHitOnPlayer(spec.type, spec.damage, spec.postureDamage, !spec.blockable);
   }
 
   private inflictHitOnPlayer(

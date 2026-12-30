@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { COMBAT_CONFIG } from '../combat/CombatConfig';
 import type { FighterFSM } from '../combat/FighterFSM';
+import type { DuelTheme } from '../ui/HUD';
 
 const UPPER_ARM_LEN = 0.29;
 const FOREARM_LEN = 0.27;
@@ -17,6 +18,15 @@ export class FighterRig {
   glintGroup?: THREE.Group;
   glintLight?: THREE.PointLight;
   glintMats?: THREE.MeshBasicMaterial[];
+  glintHaloMat?: THREE.MeshBasicMaterial;
+
+  private robeMat!: THREE.MeshStandardMaterial;
+  private innerMat!: THREE.MeshStandardMaterial;
+  private armorMat!: THREE.MeshStandardMaterial;
+  private accentMat!: THREE.MeshStandardMaterial;
+  private hatMat!: THREE.MeshStandardMaterial;
+  private capeMat!: THREE.MeshStandardMaterial;
+  private sodeMats: THREE.MeshStandardMaterial[] = [];
 
   private hipsGroup = new THREE.Group();
   private torsoGroup = new THREE.Group();
@@ -71,16 +81,16 @@ export class FighterRig {
     this.side = side;
     const isBoss = side === 'boss';
 
-    const robeColor = isBoss ? 0x1a0d12 : 0x111a2b;
-    const innerColor = isBoss ? 0x2c1218 : 0x1c2a42;
-    const armorColor = isBoss ? 0x181316 : 0x1d2430;
-    const accentColor = isBoss ? 0x7c1d27 : 0x3b638a;
-    const hatColor = isBoss ? 0x1c1315 : 0x252c38;
-    const goldColor = 0xa98548;
+    const robeColor = isBoss ? 0x160c0e : 0x161c26;
+    const innerColor = isBoss ? 0x261215 : 0x222c3c;
+    const armorColor = isBoss ? 0x181414 : 0x202630;
+    const accentColor = isBoss ? 0x8f201d : 0x4b5c70;
+    const hatColor = isBoss ? 0x1b1514 : 0x282725;
+    const goldColor = 0xc59a4b;
 
     const robeMat = new THREE.MeshStandardMaterial({ color: robeColor, roughness: 0.78, metalness: 0.1 });
     const innerMat = new THREE.MeshStandardMaterial({ color: innerColor, roughness: 0.82, metalness: 0.08 });
-    const armorMat = new THREE.MeshStandardMaterial({ color: armorColor, roughness: 0.56, metalness: 0.42 });
+    const armorMat = new THREE.MeshStandardMaterial({ color: armorColor, roughness: 0.52, metalness: 0.44 });
     const accentMat = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.62, metalness: 0.18 });
     const hatMat = new THREE.MeshStandardMaterial({
       color: hatColor,
@@ -88,6 +98,11 @@ export class FighterRig {
       metalness: 0.2,
       side: THREE.DoubleSide,
     });
+    this.robeMat = robeMat;
+    this.innerMat = innerMat;
+    this.armorMat = armorMat;
+    this.accentMat = accentMat;
+    this.hatMat = hatMat;
     const goldMat = new THREE.MeshStandardMaterial({ color: goldColor, roughness: 0.28, metalness: 0.85 });
     const skinMaskMat = new THREE.MeshStandardMaterial({ color: 0x0d0f14, roughness: 0.7, metalness: 0.25 });
 
@@ -171,9 +186,10 @@ export class FighterRig {
       sodeGroup.position.set(s * 0.24, 0.46, 0);
       sodeGroup.rotation.z = s * 0.58;
       sodeGroup.rotation.y = s * (Math.PI / 2);
-      const plate = new THREE.Mesh(sodeArcGeo, accentMat);
-      plate.material = accentMat.clone();
-      (plate.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
+      const sodeMat = accentMat.clone();
+      sodeMat.side = THREE.DoubleSide;
+      this.sodeMats.push(sodeMat);
+      const plate = new THREE.Mesh(sodeArcGeo, sodeMat);
       const trim = new THREE.Mesh(
         new THREE.TorusGeometry(0.185, 0.011, 6, 12, 1.8),
         goldMat,
@@ -187,11 +203,12 @@ export class FighterRig {
 
     // 4-segment hinged haori cloak trailing from upper back
     const capeMat = new THREE.MeshStandardMaterial({
-      color: isBoss ? 0x3f0e16 : 0x13223b,
+      color: isBoss ? 0x451214 : 0x1a1e26,
       roughness: 0.88,
       metalness: 0.06,
       side: THREE.DoubleSide,
     });
+    this.capeMat = capeMat;
     const segWidths = [0.44, 0.56, 0.68, 0.78];
     const segLen = 0.26;
     let capeParent: THREE.Object3D = this.torsoGroup;
@@ -320,6 +337,23 @@ export class FighterRig {
         ray.rotation.z = rotZ;
         glintGroup.add(ray);
       }
+      // Subtle dark ink halo behind the glint (enabled in Snow Dawn for crisp high-key readability)
+      const haloShape = new THREE.Shape();
+      haloShape.moveTo(0, 0.34);
+      haloShape.lineTo(0.34, 0);
+      haloShape.lineTo(0, -0.34);
+      haloShape.lineTo(-0.34, 0);
+      haloShape.closePath();
+      const glintHaloMat = new THREE.MeshBasicMaterial({
+        color: 0x101318,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const haloMesh = new THREE.Mesh(new THREE.ShapeGeometry(haloShape), glintHaloMat);
+      haloMesh.position.z = -0.015;
+      glintGroup.add(haloMesh);
+
       const coreMat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
@@ -336,11 +370,35 @@ export class FighterRig {
       this.glintGroup = glintGroup;
       this.glintLight = glintLight;
       this.glintMats = glintMats;
+      this.glintHaloMat = glintHaloMat;
     }
 
     // Initialize neutral placement
     this.prevRootX = this.root.position.x;
     this.prevRootZ = this.root.position.z;
+  }
+
+  setTheme(theme: DuelTheme): void {
+    const isBoss = this.side === 'boss';
+    if (theme === 'snow') {
+      this.robeMat.color.setHex(isBoss ? 0x0d0e12 : 0x0e1015);
+      this.innerMat.color.setHex(isBoss ? 0x161418 : 0x171b22);
+      this.armorMat.color.setHex(isBoss ? 0x121317 : 0x14171d);
+      const accent = isBoss ? 0x9e1f1c : 0x2a3442;
+      this.accentMat.color.setHex(accent);
+      for (const m of this.sodeMats) m.color.setHex(accent);
+      this.hatMat.color.setHex(0x111317);
+      this.capeMat.color.setHex(isBoss ? 0x2c0e11 : 0x12151b);
+    } else {
+      this.robeMat.color.setHex(isBoss ? 0x160c0e : 0x181f2b);
+      this.innerMat.color.setHex(isBoss ? 0x261215 : 0x242e3e);
+      this.armorMat.color.setHex(isBoss ? 0x1a1514 : 0x242a34);
+      const accent = isBoss ? 0x8f201d : 0x52657a;
+      this.accentMat.color.setHex(accent);
+      for (const m of this.sodeMats) m.color.setHex(accent);
+      this.hatMat.color.setHex(isBoss ? 0x1d1614 : 0x2c2a26);
+      this.capeMat.color.setHex(isBoss ? 0x451214 : 0x1c212a);
+    }
   }
 
   triggerReadyGlint(): void {

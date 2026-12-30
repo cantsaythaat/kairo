@@ -5,6 +5,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { AttackType } from '../combat/CombatConfig';
 import type { CombatEngine } from '../combat/CombatEngine';
+import type { DuelTheme } from '../ui/HUD';
 import { FighterRig } from './FighterRig';
 
 interface RibbonTrail {
@@ -74,7 +75,20 @@ export class ArenaScene {
   private bambooMesh!: THREE.InstancedMesh;
   private bambooBase: Array<{ x: number; z: number; h: number; r: number; phase: number }> = [];
 
-  constructor(container: HTMLElement, onFlashRequest?: () => void) {
+  private theme: DuelTheme = 'sumie';
+  private hemiLight!: THREE.HemisphereLight;
+  private moonLight!: THREE.DirectionalLight;
+  private fillLight!: THREE.DirectionalLight;
+  private rimLight!: THREE.DirectionalLight;
+  private moonMesh!: THREE.Mesh;
+  private groundMat!: THREE.MeshStandardMaterial;
+  private toriiMat!: THREE.MeshStandardMaterial;
+  private bambooMat!: THREE.MeshStandardMaterial;
+  private stoneMat!: THREE.MeshStandardMaterial;
+  private emberMat!: THREE.MeshBasicMaterial;
+  private lanternLights: THREE.PointLight[] = [];
+
+  constructor(container: HTMLElement, onFlashRequest?: () => void, initialTheme: DuelTheme = 'sumie') {
     this.onFlashRequest = onFlashRequest ?? null;
 
     this.renderer = ArenaScene.createRenderer();
@@ -156,7 +170,100 @@ export class ArenaScene {
     this.scene.add(this.feintRing);
 
     this.buildSparksPool();
+    this.setTheme(initialTheme);
     window.addEventListener('resize', this.handleResize);
+  }
+
+  setTheme(theme: DuelTheme): void {
+    this.theme = theme;
+    const isSnow = theme === 'snow';
+
+    const bgHex = isSnow ? 0xd7dce0 : 0x0c0b0a;
+    (this.scene.background as THREE.Color).setHex(bgHex);
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.color.setHex(bgHex);
+    fog.density = isSnow ? 0.038 : 0.033;
+
+    if (isSnow) {
+      this.hemiLight.color.setHex(0xf2f5f8);
+      this.hemiLight.groundColor.setHex(0x6b7682);
+      this.hemiLight.intensity = 1.75;
+
+      this.moonLight.color.setHex(0xf8fafc);
+      this.moonLight.intensity = 1.8;
+
+      this.fillLight.color.setHex(0xb4c2cf);
+      this.fillLight.intensity = 0.9;
+
+      this.rimLight.color.setHex(0xffffff);
+      this.rimLight.intensity = 0.45;
+
+      this.moonMesh.visible = false;
+      this.groundMat.color.setHex(0xc8d2dc);
+      this.groundMat.roughness = 0.36;
+      this.groundMat.metalness = 0.34;
+
+      this.toriiMat.color.setHex(0x8c201b);
+      this.bambooMat.color.setHex(0x1b2622);
+      this.stoneMat.color.setHex(0x6d757f);
+      this.emberMat.color.setRGB(1.3, 0.55, 0.22);
+      for (const l of this.lanternLights) l.intensity = 2.2;
+
+      this.renderer.toneMappingExposure = 1.02;
+      if (this.bloomPass) {
+        this.bloomPass.strength = 0.16;
+        this.bloomPass.threshold = 1.08;
+      }
+    } else {
+      this.hemiLight.color.setHex(0x7c7466);
+      this.hemiLight.groundColor.setHex(0x141210);
+      this.hemiLight.intensity = 0.98;
+
+      this.moonLight.color.setHex(0xeae3d2);
+      this.moonLight.intensity = 2.65;
+
+      this.fillLight.color.setHex(0x4b463e);
+      this.fillLight.intensity = 0.82;
+
+      this.rimLight.color.setHex(0xdfd3bc);
+      this.rimLight.intensity = 0.7;
+
+      this.moonMesh.visible = true;
+      (this.moonMesh.material as THREE.MeshBasicMaterial).color.setRGB(0.76, 0.72, 0.64);
+      this.groundMat.color.setHex(0xd6cfc4);
+      this.groundMat.roughness = 0.44;
+      this.groundMat.metalness = 0.44;
+
+      this.toriiMat.color.setHex(0x6c1d1a);
+      this.bambooMat.color.setHex(0x121714);
+      this.stoneMat.color.setHex(0x282624);
+      this.emberMat.color.setRGB(2.4, 0.92, 0.3);
+      for (const l of this.lanternLights) l.intensity = 8.0;
+
+      this.renderer.toneMappingExposure = 1.12;
+      if (this.bloomPass) {
+        this.bloomPass.strength = 0.36;
+        this.bloomPass.threshold = 0.92;
+      }
+    }
+
+    // Recolor falling particles: pale ash & vermilion petals (Sumi-e) vs snow & crimson maple (Snow)
+    const leafPalette = isSnow
+      ? [0xffffff, 0xf2f5f8, 0xc42520, 0xe8edf2, 0xa81c18]
+      : [0xede6d6, 0xd8cec0, 0xc9312a, 0xb8aa96];
+    const leafMat = this.leavesMesh.material as THREE.MeshBasicMaterial;
+    leafMat.color.setHex(0xffffff);
+    leafMat.opacity = isSnow ? 0.92 : 0.84;
+    for (let i = 0; i < LEAF_COUNT; i++) {
+      this.tmpColor.setHex(leafPalette[i % leafPalette.length]);
+      this.leavesMesh.setColorAt(i, this.tmpColor);
+    }
+    if (this.leavesMesh.instanceColor) {
+      this.leavesMesh.instanceColor.needsUpdate = true;
+    }
+
+    this.playerRig.setTheme(theme);
+    this.bossRig.setTheme(theme);
   }
 
   bind(engine: CombatEngine): void {
@@ -418,47 +525,56 @@ export class ArenaScene {
   }
 
   private buildLightsAndEnvironment(): void {
-    // Cold lunar hemisphere + rim light
-    const hemi = new THREE.HemisphereLight(0x2d4470, 0x0d1018, 0.95);
+    // Hemisphere + back rim key + side fill + silhouette separation rim
+    const hemi = new THREE.HemisphereLight(0x7c7466, 0x141210, 0.98);
+    this.hemiLight = hemi;
     this.scene.add(hemi);
 
-    const moonLight = new THREE.DirectionalLight(0xa8ccff, 2.6);
+    const moonLight = new THREE.DirectionalLight(0xeae3d2, 2.65);
     moonLight.position.set(-4, 11, -13);
+    this.moonLight = moonLight;
     this.scene.add(moonLight);
 
-    const fill = new THREE.DirectionalLight(0x3a5480, 0.75);
+    const fill = new THREE.DirectionalLight(0x4b463e, 0.82);
     fill.position.set(5, 4, 8);
+    this.fillLight = fill;
     this.scene.add(fill);
+
+    const rim = new THREE.DirectionalLight(0xdfd3bc, 0.7);
+    rim.position.set(-8, 6, 4);
+    this.rimLight = rim;
+    this.scene.add(rim);
 
     // Moon positioned cleanly in upper-left sky, clear of top edge, boss HP bar, and center glints
     const moon = new THREE.Mesh(
       new THREE.CircleGeometry(2.3, 48),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.46, 0.56, 0.74), fog: false }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.76, 0.72, 0.64), fog: false }),
     );
     moon.position.set(-28.0, 6.2, -25.0);
     moon.lookAt(this.camera.position);
+    this.moonMesh = moon;
     this.scene.add(moon);
 
     // Wet dark stone floor
     const { map, roughnessMap } = this.createWetStoneTextures();
-    const ground = new THREE.Mesh(
-      new THREE.CircleGeometry(24, 64),
-      new THREE.MeshStandardMaterial({
-        map,
-        roughnessMap,
-        roughness: 0.46,
-        metalness: 0.42,
-      }),
-    );
+    const groundMat = new THREE.MeshStandardMaterial({
+      map,
+      roughnessMap,
+      roughness: 0.44,
+      metalness: 0.44,
+    });
+    this.groundMat = groundMat;
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(24, 64), groundMat);
     ground.rotation.x = -Math.PI / 2;
     this.scene.add(ground);
 
     // Torii gate silhouette framed dead-center behind the duelists from 3/4 camera
     const toriiMat = new THREE.MeshStandardMaterial({
-      color: 0x3b1216,
-      roughness: 0.78,
-      metalness: 0.15,
+      color: 0x6c1d1a,
+      roughness: 0.76,
+      metalness: 0.14,
     });
+    this.toriiMat = toriiMat;
     const torii = new THREE.Group();
     torii.position.set(-5.0, 0, -10.5);
     torii.rotation.y = 0.48;
@@ -482,8 +598,10 @@ export class ArenaScene {
     this.scene.add(torii);
 
     // Stone lanterns flanking the Torii approach cleanly outside combat sightline
-    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x202630, roughness: 0.9 });
-    const emberMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.85, 0.25) });
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x282624, roughness: 0.9 });
+    const emberMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.92, 0.3) });
+    this.stoneMat = stoneMat;
+    this.emberMat = emberMat;
     for (const [lx, lz] of [
       [-8.6, -5.6],
       [1.8, -7.8],
@@ -498,8 +616,9 @@ export class ArenaScene {
       fireBox.position.y = 1.72;
       const roof = new THREE.Mesh(new THREE.ConeGeometry(0.56, 0.36, 6), stoneMat);
       roof.position.y = 2.04;
-      const warmLight = new THREE.PointLight(0xff7a2e, 7.5, 16, 1.5);
+      const warmLight = new THREE.PointLight(0xff8432, 8.0, 16, 1.5);
       warmLight.position.set(0, 1.85, 0);
+      this.lanternLights.push(warmLight);
       lantern.add(base, shaft, fireBox, roof, warmLight);
       this.scene.add(lantern);
     }
@@ -508,7 +627,8 @@ export class ArenaScene {
     const stalkCount = 56;
     const stalkGeo = new THREE.CylinderGeometry(0.06, 0.11, 1, 6);
     stalkGeo.translate(0, 0.5, 0);
-    const stalkMat = new THREE.MeshStandardMaterial({ color: 0x0f1a18, roughness: 0.88 });
+    const stalkMat = new THREE.MeshStandardMaterial({ color: 0x121714, roughness: 0.88 });
+    this.bambooMat = stalkMat;
     this.bambooMesh = new THREE.InstancedMesh(stalkGeo, stalkMat, stalkCount);
     for (let i = 0; i < stalkCount; i++) {
       const angle = (i / stalkCount) * Math.PI * 1.45 - Math.PI * 0.225;
@@ -756,6 +876,7 @@ export class ArenaScene {
   private updateBossGlint(engine: CombatEngine): void {
     const group = this.bossRig.glintGroup;
     const mats = this.bossRig.glintMats;
+    const haloMat = this.bossRig.glintHaloMat;
     const light = this.bossRig.glintLight;
     if (!group || !mats || !light) return;
 
@@ -767,15 +888,22 @@ export class ArenaScene {
       const scale = (0.55 + Math.sin(p * Math.PI) * 1.15) * (type === 'HEAVY' ? 1.35 : 1) * pulse;
       group.lookAt(this.camera.position);
       group.scale.setScalar(scale);
-      const boost = type === 'NORMAL' ? 2.6 : 3.4;
+      const isSnow = this.theme === 'snow';
+      const boost = isSnow ? (type === 'NORMAL' ? 1.4 : 2.1) : type === 'NORMAL' ? 2.6 : 3.4;
+      const opacity = Math.min(1, 0.35 + Math.sin(p * Math.PI) * 0.85);
       for (const m of mats) {
+        m.blending = isSnow ? THREE.NormalBlending : THREE.AdditiveBlending;
         m.color.setHex(hex).multiplyScalar(boost);
-        m.opacity = Math.min(1, 0.35 + Math.sin(p * Math.PI) * 0.85);
+        m.opacity = opacity;
+      }
+      if (haloMat) {
+        haloMat.opacity = isSnow ? opacity * 0.68 : 0;
       }
       light.color.setHex(hex);
-      light.intensity = (type === 'NORMAL' ? 4.5 : 9) * Math.sin(p * Math.PI);
+      light.intensity = (type === 'NORMAL' ? 4.5 : 9) * Math.sin(p * Math.PI) * (isSnow ? 0.55 : 1);
     } else {
       for (const m of mats) m.opacity = 0;
+      if (haloMat) haloMat.opacity = 0;
       light.intensity = 0;
     }
   }

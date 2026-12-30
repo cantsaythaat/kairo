@@ -2,9 +2,25 @@ import './style.css';
 import { SoundEngine } from './audio/SoundEngine';
 import { CombatEngine } from './combat/CombatEngine';
 import { ArenaScene } from './scene/ArenaScene';
-import { HUD } from './ui/HUD';
+import { HUD, type DuelTheme } from './ui/HUD';
+
+const THEME_STORAGE_KEY = 'kurokaze:theme';
+
+function loadInitialTheme(): DuelTheme {
+  try {
+    const param = new URLSearchParams(window.location.search).get('theme');
+    if (param === 'sumie' || param === 'snow') return param;
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'sumie' || saved === 'snow') return saved;
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+  return 'sumie';
+}
 
 const app = document.getElementById('app') as HTMLElement;
+let activeTheme: DuelTheme = loadInitialTheme();
+app.dataset.theme = activeTheme;
 
 const engine = new CombatEngine({ autoAI: true });
 const sound = new SoundEngine();
@@ -13,9 +29,23 @@ sound.bind(engine.events);
 let started = false;
 let rafId: number | null = null;
 let lastTs: number | null = null;
+let arena: ArenaScene | null = null;
+
+const applyTheme = (next: DuelTheme): void => {
+  activeTheme = next;
+  app.dataset.theme = next;
+  hud.setTheme(next);
+  arena?.setTheme(next);
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, next);
+  } catch {
+    // Ignore storage errors
+  }
+};
 
 const hud = new HUD(
   app,
+  activeTheme,
   () => {
     sound.unlock();
     engine.reset();
@@ -26,13 +56,14 @@ const hud = new HUD(
     engine.reset();
     started = true;
   },
+  applyTheme,
 );
 hud.bind(engine);
 
-let arena: ArenaScene | null = null;
 try {
-  arena = new ArenaScene(app, () => hud.triggerPerfectFlash());
+  arena = new ArenaScene(app, () => hud.triggerPerfectFlash(), activeTheme);
   arena.bind(engine);
+  arena.update(engine, 0.016, false, 1);
 } catch (err) {
   const detail = err instanceof Error ? err.message : String(err);
   console.error('ArenaScene initialization failed:', err);
@@ -54,6 +85,11 @@ window.addEventListener('mousedown', (e) => {
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyH') {
     if (!e.repeat) hud.toggleDebug();
+    return;
+  }
+
+  if (e.code === 'KeyT' && !e.repeat) {
+    applyTheme(activeTheme === 'sumie' ? 'snow' : 'sumie');
     return;
   }
 
